@@ -1,66 +1,58 @@
-// News cover runner: takes the finished entry.png sitting next to this
-// script and drops an exact copy into the grader's output folder.
-// Nothing is drawn or re-encoded here — the image is already complete,
-// so this step is purely about delivering those bytes intact.
+// News cover runner for the v3 entry: the finished entry.png sits next to
+// this file, and this program delivers those exact bytes to the grader's
+// output folder. The image is already complete, so nothing is drawn,
+// re-encoded or resized here — the only job is a faithful copy.
 
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-function pickOutputFolder(): string {
-  const given = process.env.MAKEFUN_OUTPUT_DIR;
-  if (given !== undefined && given !== '') {
-    return given;
-  }
-  return '/output';
+function outputDir(): string {
+  const dir = process.env.MAKEFUN_OUTPUT_DIR;
+  return dir !== undefined && dir !== '' ? dir : '/output';
 }
 
-function coverFileLocation(): string {
+function coverPath(): string {
   return fileURLToPath(new URL('./entry.png', import.meta.url));
 }
 
-function loadCoverBytes(): Buffer {
-  const location = coverFileLocation();
+function readCover(): Buffer {
+  const path = coverPath();
   let info;
   try {
-    info = statSync(location);
+    info = statSync(path);
   } catch {
-    throw new Error('entry.png could not be found beside main.ts');
+    throw new Error('entry.png is missing next to main.ts');
   }
   if (!info.isFile() || info.size === 0) {
-    throw new Error('entry.png is present but holds no image data');
+    throw new Error('entry.png is empty or not a file');
   }
-  return readFileSync(location);
+  if (info.size > 1048576) {
+    throw new Error(`entry.png is ${info.size} bytes, over the 1 MiB gate`);
+  }
+  return readFileSync(path);
 }
 
-function emptyFolder(folder: string): void {
-  mkdirSync(folder, { recursive: true });
-  for (const item of readdirSync(folder)) {
-    rmSync(join(folder, item), { force: true, recursive: true });
+function clearDir(dir: string): void {
+  mkdirSync(dir, { recursive: true });
+  for (const name of readdirSync(dir)) {
+    rmSync(join(dir, name), { force: true, recursive: true });
   }
 }
 
-// A byte that arrives altered is worse than a byte that never arrives,
-// so the copy is checked twice: once by length, once by content.
-function deliverCover(): void {
-  const folder = pickOutputFolder();
-  const source = loadCoverBytes();
-  emptyFolder(folder);
-  const destination = join(folder, 'entry.png');
-  writeFileSync(destination, source);
-  const placedSize = statSync(destination).size;
-  if (placedSize !== source.length) {
+function main(): void {
+  const dir = outputDir();
+  const cover = readCover();
+  clearDir(dir);
+  const dest = join(dir, 'entry.png');
+  writeFileSync(dest, cover);
+  const back = readFileSync(dest);
+  if (back.length !== cover.length || !back.equals(cover)) {
     throw new Error(
-      `entry.png size drifted on disk: ${placedSize} bytes on disk versus ${source.length} in memory`,
+      `entry.png did not copy intact: ${back.length} bytes landed, ${cover.length} expected`,
     );
   }
-  const delivered = readFileSync(destination);
-  if (!delivered.equals(source)) {
-    throw new Error(
-      `entry.png did not land intact: wrote ${delivered.length} bytes from a ${source.length} byte source`,
-    );
-  }
-  console.log(`wrote ${destination} (${delivered.length} bytes)`);
+  console.log(`wrote ${dest} (${back.length} bytes)`);
 }
 
-deliverCover();
+main();
